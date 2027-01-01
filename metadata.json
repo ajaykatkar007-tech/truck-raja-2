@@ -1,0 +1,6 @@
+{
+  "name": "Highway Raja",
+  "description": "3D Indian highway truck driving game with hand-painted truck art, realistic heavy-load physics, day/night cycle, and 3 garage paint themes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

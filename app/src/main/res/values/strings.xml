@@ -1,0 +1,32 @@
+<resources>
+    <string name="app_name">Highway Raja</string>
+    <string name="btn_drive">DRIVE</string>
+    <string name="btn_garage">GARAGE</string>
+    <string name="btn_camera">Camera View</string>
+    <string name="btn_dipper">Headlight Dipper</string>
+    <string name="btn_horn">Air Horn</string>
+    <string name="btn_tilt">Tilt Steering</string>
+    <string name="btn_gear_up">Shift Up</string>
+    <string name="btn_gear_down">Shift Down</string>
+    <string name="btn_refuel">Refuel</string>
+    <string name="btn_restart">Restart Run</string>
+    <string name="btn_select_theme">Apply Paint</string>
+    <string name="label_speed_unit">KM/H</string>
+    <string name="label_rpm">RPM</string>
+    <string name="label_fuel">FUEL</string>
+    <string name="label_gear">GEAR</string>
+    <string name="label_distance">DIST</string>
+    <string name="label_best">BEST</string>
+    <string name="label_brake">BRAKE</string>
+    <string name="label_accel">GAS</string>
+    <string name="label_steering">STEER</string>
+    <string name="garage_title">TRUCK GARAGE</string>
+    <string name="garage_subtitle">Choose Your Hand-Painted Livery</string>
+    <string name="theme_royal_vermilion">Raja Vermilion</string>
+    <string name="theme_peacock_emerald">Mayur Emerald</string>
+    <string name="theme_saffron_express">Surya Saffron</string>
+    <string name="out_of_fuel_title">Diesel Tank Empty</string>
+    <string name="out_of_fuel_desc">Your truck coasted to a halt on the highway. Refuel at the nearest dhaba pump to continue.</string>
+    <string name="webgl_error_title">3D Graphics Unavailable</string>
+    <string name="webgl_error_desc">WebGL could not initialize on this device.</string>
+</resources>
