@@ -30,6 +30,13 @@ import com.example.R
 import com.example.game.GameScreenMode
 import com.example.game.GameViewModel
 import com.example.game.TruckGameWebView
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import com.example.ui.components.GraphicsDebugOverlay
+import com.example.ui.components.GraphicsSettingsDialog
 import com.example.ui.screens.DrivingScreen
 import com.example.ui.screens.GarageScreen
 import com.example.ui.screens.JobsScreen
@@ -40,6 +47,7 @@ import com.example.ui.theme.AsphaltBg
 import com.example.ui.theme.CreamText
 import com.example.ui.theme.HighwayRajaTheme
 import com.example.ui.theme.MarigoldGold
+import com.example.ui.theme.RedlineAlert
 
 class MainActivity : ComponentActivity() {
     private val gameViewModel: GameViewModel by viewModels()
@@ -164,6 +172,10 @@ fun HighwayRajaApp(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.openJobsScreen()
                     },
+                    onOpenGraphicsSettings = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        viewModel.openGraphicsSettings()
+                    },
                     onDriveClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.enterDriving()
@@ -238,7 +250,55 @@ fun HighwayRajaApp(
                     onCloseRefuelModal = { viewModel.closeRefuelModal() },
                     onCycleWeather = { viewModel.cycleWeather() },
                     onDismissTollPopup = { viewModel.dismissTollPopup() },
+                    onOpenGraphicsSettings = { viewModel.openGraphicsSettings() },
                     onRestart = { viewModel.restartRun() }
+                )
+            }
+
+            // WebGL Context-Lost status banner (non-blocking until restored)
+            if (uiState.webglContextLostMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = RedlineAlert.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp)
+                ) {
+                    Text(
+                        text = uiState.webglContextLostMessage ?: "",
+                        color = CreamText,
+                        style = MaterialTheme.typography.labelLarge,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
+            // Toggleable Phase A Debug Overlay (FPS, draw calls, triangles, texture count)
+            if (uiState.debugOverlayEnabled) {
+                GraphicsDebugOverlay(
+                    stats = uiState.graphicsStats,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(
+                            start = 12.dp,
+                            top = if (uiState.screenMode == GameScreenMode.DRIVING) 206.dp else 12.dp
+                        )
+                )
+            }
+
+            // Graphics Settings Dialog (Auto Quality, Balanced/High/Ultra override, Dynamic Res, Debug Overlay)
+            if (uiState.graphicsSettingsOpen) {
+                GraphicsSettingsDialog(
+                    uiState = uiState,
+                    onDismiss = { viewModel.closeGraphicsSettings() },
+                    onSetAutoMode = { auto -> viewModel.setGraphicsAutoMode(auto) },
+                    onSelectTier = { tier -> viewModel.selectGraphicsTier(tier) },
+                    onToggleDynamicRes = { enabled -> viewModel.setDynamicResEnabled(enabled) },
+                    onToggleSsao = { enabled -> viewModel.setSsaoEnabled(enabled) },
+                    onToggleMotionBlur = { enabled -> viewModel.setMotionBlurEnabled(enabled) },
+                    onToggleDebugOverlay = { enabled -> viewModel.setDebugOverlayEnabled(enabled) }
                 )
             }
         }

@@ -84,6 +84,30 @@ class GamePreferences(context: Context) {
         get() = prefs.getInt(KEY_BEST_STARS, 0)
         set(value) = prefs.edit().putInt(KEY_BEST_STARS, value.coerceIn(0, 5)).apply()
 
+    var graphicsTier: GraphicsTier
+        get() = GraphicsTier.fromJsId(prefs.getString(KEY_GFX_TIER, GraphicsTier.ULTRA.jsId) ?: "ultra")
+        set(value) = prefs.edit().putString(KEY_GFX_TIER, value.jsId).apply()
+
+    var graphicsAutoMode: Boolean
+        get() = prefs.getBoolean(KEY_GFX_AUTO, true)
+        set(value) = prefs.edit().putBoolean(KEY_GFX_AUTO, value).apply()
+
+    var dynamicResEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GFX_DYN_RES, true)
+        set(value) = prefs.edit().putBoolean(KEY_GFX_DYN_RES, value).apply()
+
+    var ssaoEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GFX_SSAO, false)
+        set(value) = prefs.edit().putBoolean(KEY_GFX_SSAO, value).apply()
+
+    var motionBlurEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GFX_MOTION_BLUR, false)
+        set(value) = prefs.edit().putBoolean(KEY_GFX_MOTION_BLUR, value).apply()
+
+    var debugOverlayEnabled: Boolean
+        get() = prefs.getBoolean(KEY_GFX_DEBUG, false)
+        set(value) = prefs.edit().putBoolean(KEY_GFX_DEBUG, value).apply()
+
     private companion object {
         const val PREFS_NAME = "highway_raja_prefs"
         const val KEY_THEME = "selected_theme"
@@ -105,5 +129,11 @@ class GamePreferences(context: Context) {
         const val KEY_TOTAL_KM = "stats_total_km"
         const val KEY_TOTAL_EARNINGS = "stats_total_earnings"
         const val KEY_BEST_STARS = "stats_best_stars"
+        const val KEY_GFX_TIER = "gfx_tier"
+        const val KEY_GFX_AUTO = "gfx_auto_mode"
+        const val KEY_GFX_DYN_RES = "gfx_dynamic_res"
+        const val KEY_GFX_SSAO = "gfx_ssao_enabled"
+        const val KEY_GFX_MOTION_BLUR = "gfx_motion_blur_enabled"
+        const val KEY_GFX_DEBUG = "gfx_debug_overlay"
     }
 }

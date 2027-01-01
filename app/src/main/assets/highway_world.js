@@ -31,6 +31,16 @@
 
   function createHighwayWorld(scene) {
     const roadTex = window.TruckTextures.buildRoadTexture();
+    const roadRoughMap = window.TruckTextures.buildRoadRoughnessMap();
+    const roadNormalMap = window.TruckTextures.buildRoadNormalMap
+      ? window.TruckTextures.buildRoadNormalMap()
+      : null;
+    const tyreDecalTex = window.TruckTextures.buildTyreDecalTexture
+      ? window.TruckTextures.buildTyreDecalTexture()
+      : null;
+    let roadNormalStrength = 0.85;
+    let terrainLodMode = 'high';
+    const lastEnvState = { nightFactor: 0, sunsetFactor: 0, rainIntensity: 0, fogIntensity: 0 };
 
     // Dynamic lighting & sky dome
     const hemiLight = new THREE.HemisphereLight(0xd9eeff, 0x5c4734, 0.9);
@@ -50,12 +60,14 @@
       new THREE.CircleGeometry(18, 20),
       new THREE.MeshBasicMaterial({ color: 0xffe082, fog: false })
     );
+    sunDisc.userData.skipDepthPass = true;
     scene.add(sunDisc);
 
     const moonDisc = new THREE.Mesh(
       new THREE.CircleGeometry(11, 16),
       new THREE.MeshBasicMaterial({ color: 0xeef4ff, fog: false })
     );
+    moonDisc.userData.skipDepthPass = true;
     scene.add(moonDisc);
 
     // Stars visible during dusk/night
@@ -73,34 +85,75 @@
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     const starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2.4, transparent: true, opacity: 0, fog: false });
     const stars = new THREE.Points(starGeo, starMat);
+    stars.userData.skipDepthPass = true;
     scene.add(stars);
 
-    // Distant Western Ghats hill ring (moves with truck!)
+    // Distant Western Ghats displaced low-poly hill rings with 2-level LOD (moves with truck!)
     const hillGroup = new THREE.Group();
-    const hillMat = new THREE.MeshLambertMaterial({ color: 0x5c6e58 });
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      const h = 38 + (i % 4) * 18;
-      const w = 68 + (i % 3) * 28;
-      const hill = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6), hillMat);
-      hill.position.set(Math.cos(ang) * 250, h * 0.3 - 14, Math.sin(ang) * 250);
-      hillGroup.add(hill);
+    const hillMat = new THREE.MeshLambertMaterial({ color: 0x5c6e58, flatShading: true });
+    const farHillMat = new THREE.MeshLambertMaterial({ color: 0x697c6d, flatShading: true });
+    const nearRidges = new THREE.Group();
+    const farPeaks = new THREE.Group();
+
+    function bakeDisplacedCone(radius, height, radialSegs, heightSegs, seed) {
+      const geo = new THREE.ConeGeometry(radius, height, radialSegs, heightSegs);
+      const pos = geo.attributes.position;
+      for (let k = 0; k < pos.count; k++) {
+        const vx = pos.getX(k);
+        const vy = pos.getY(k);
+        const vz = pos.getZ(k);
+        const hNorm = (vy + height * 0.5) / Math.max(1, height);
+        const n = Math.sin(vx * 0.08 + seed * 1.7) * Math.cos(vz * 0.07 - seed * 1.1);
+        const disp = (1.0 - Math.abs(hNorm - 0.5) * 1.4) * (0.14 + 0.1 * n);
+        pos.setX(k, vx * (1.0 + disp));
+        pos.setZ(k, vz * (1.0 + disp));
+        if (hNorm > 0.15 && hNorm < 0.96) {
+          pos.setY(k, vy + n * height * 0.085);
+        }
+      }
+      geo.computeVertexNormals();
+      return geo;
     }
+
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const h = 42 + (i % 4) * 19;
+      const w = 66 + (i % 3) * 26;
+      const ridge = new THREE.Mesh(bakeDisplacedCone(w, h, 8, 2, i * 2.3), hillMat);
+      ridge.position.set(Math.cos(ang) * 245, h * 0.32 - 15, Math.sin(ang) * 245);
+      nearRidges.add(ridge);
+    }
+    for (let i = 0; i < 10; i++) {
+      const ang = ((i + 0.45) / 10) * Math.PI * 2;
+      const h = 68 + (i % 3) * 24;
+      const w = 96 + (i % 2) * 32;
+      const peak = new THREE.Mesh(bakeDisplacedCone(w, h, 5, 1, 19.0 + i * 3.1), farHillMat);
+      peak.position.set(Math.cos(ang) * 315, h * 0.34 - 18, Math.sin(ang) * 315);
+      farPeaks.add(peak);
+    }
+    hillGroup.add(nearRidges);
+    hillGroup.add(farPeaks);
     scene.add(hillGroup);
 
     // --- RECYCLING ROAD + SHOULDER + GUARDRAIL RIBBON ---
-    const roadMat = new THREE.MeshPhongMaterial({
+    // PBR asphalt: normal map + roughness map (ZERO extra road vertices added)
+    const roadMat = new THREE.MeshStandardMaterial({
       map: roadTex,
-      side: THREE.DoubleSide,
-      specular: new THREE.Color(0x0b0b0c),
-      shininess: 8
+      roughnessMap: roadRoughMap,
+      normalMap: roadNormalMap,
+      normalScale: new THREE.Vector2(roadNormalStrength, roadNormalStrength),
+      roughness: 1.0,
+      metalness: 0.04,
+      color: new THREE.Color(0xffffff),
+      envMapIntensity: 0.45,
+      side: THREE.DoubleSide
     });
-    const groundMat = new THREE.MeshLambertMaterial({ color: 0x7b6b45, side: THREE.DoubleSide });
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, side: THREE.DoubleSide });
     const railMat = new THREE.MeshLambertMaterial({ color: 0xc9c9c9 });
     const poleMat = new THREE.MeshLambertMaterial({ color: 0x3b3d40 });
     const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffd54f });
 
-    // Preallocate recycled dynamic vertex buffers for highway & earthen shoulders
+    // Preallocate recycled dynamic vertex buffers for highway
     const roadVerts = new Float32Array((NUM_SEGS + 1) * 2 * 3);
     const roadUVs = new Float32Array((NUM_SEGS + 1) * 2 * 2);
     const roadIdx = [];
@@ -116,13 +169,51 @@
     roadMesh.frustumCulled = false;
     scene.add(roadMesh);
 
-    const earthVerts = new Float32Array((NUM_SEGS + 1) * 2 * 3);
+    // Low-poly displaced roadside terrain ribbon (7 columns, inner cols hug road beneath asphalt)
+    const EARTH_OFFSETS = [-54.0, -22.0, -7.2, 0.0, 7.2, 22.0, 54.0];
+    const EARTH_COLS = EARTH_OFFSETS.length;
+    const earthVerts = new Float32Array((NUM_SEGS + 1) * EARTH_COLS * 3);
+    const earthColors = new Float32Array((NUM_SEGS + 1) * EARTH_COLS * 3);
+    const earthIdx = [];
+    for (let i = 0; i < NUM_SEGS; i++) {
+      for (let c = 0; c < EARTH_COLS - 1; c++) {
+        const a = i * EARTH_COLS + c;
+        const b = a + 1;
+        const d = a + EARTH_COLS;
+        const e = d + 1;
+        earthIdx.push(a, b, d, b, e, d);
+      }
+    }
     const earthGeo = new THREE.BufferGeometry();
     earthGeo.setAttribute('position', new THREE.BufferAttribute(earthVerts, 3));
-    earthGeo.setIndex(roadIdx);
+    earthGeo.setAttribute('color', new THREE.BufferAttribute(earthColors, 3));
+    earthGeo.setIndex(earthIdx);
     const earthMesh = new THREE.Mesh(earthGeo, groundMat);
     earthMesh.frustumCulled = false;
     scene.add(earthMesh);
+
+    // Recycled flat tyre-track decals projected onto road curves via polygonOffset (no extra road verts)
+    const tyreTrackDecals = [];
+    if (tyreDecalTex) {
+      const decalGeo = new THREE.PlaneGeometry(2.8, 15.0);
+      const decalMat = new THREE.MeshBasicMaterial({
+        map: tyreDecalTex,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2
+      });
+      for (let d = 0; d < 4; d++) {
+        const dm = new THREE.Mesh(decalGeo, decalMat);
+        dm.rotation.order = 'YXZ';
+        dm.userData.skipDepthPass = true;
+        dm.frustumCulled = false;
+        scene.add(dm);
+        tyreTrackDecals.push(dm);
+      }
+    }
 
     // --- POOLED LOW-POLY ROADSIDE PROPS (Trees, Streetlights, Milestones, Dhabas, Gantries) ---
     const propsGroup = new THREE.Group();
@@ -252,6 +343,7 @@
     const dPad = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH * 0.92, 54), destPadMat);
     dPad.rotation.x = -Math.PI / 2;
     dPad.position.set(0, 0.09, 0);
+    dPad.userData.skipDepthPass = true;
     destGroup.add(dLegL, dLegR, dBanner, dPad);
     destGroup.visible = false;
     scene.add(destGroup);
@@ -354,6 +446,7 @@
     const tPad = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH * 0.95, 12), tollPadMat);
     tPad.rotation.x = -Math.PI / 2;
     tPad.position.set(0, 0.08, 4.5);
+    tPad.userData.skipDepthPass = true;
     tollGroup.add(tPad);
 
     // Queue of waiting vehicles in adjacent right-hand lanes (reused static low-poly meshes)
@@ -405,6 +498,7 @@
     const pPad = new THREE.Mesh(new THREE.PlaneGeometry(8.2, 16), pumpPadMat);
     pPad.rotation.x = -Math.PI / 2;
     pPad.position.set(-7.6, 0.08, 0);
+    pPad.userData.skipDepthPass = true;
     pumpGroup.add(pPad);
 
     // Fuel station canopy & pillars
@@ -446,34 +540,32 @@
     pumpGroup.visible = false;
     scene.add(pumpGroup);
 
-    // --- LIGHTWEIGHT RAIN PARTICLE SYSTEM (Single THREE.Points draw call!) ---
-    const RAIN_COUNT = 420;
-    const rainPositions = new Float32Array(RAIN_COUNT * 3);
-    for (let i = 0; i < RAIN_COUNT; i++) {
-      rainPositions[i * 3] = (Math.random() - 0.5) * 44;
-      rainPositions[i * 3 + 1] = Math.random() * 24;
-      rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 52;
-    }
-    const rainGeo = new THREE.BufferGeometry();
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
-    const rainMat = new THREE.PointsMaterial({
-      color: 0xcfe8ff,
-      size: 0.28,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false
-    });
-    const rainPoints = new THREE.Points(rainGeo, rainMat);
-    rainPoints.frustumCulled = false;
-    rainPoints.visible = false;
-    scene.add(rainPoints);
+    // Rain streaks now managed by the zero-allocation pooled ParticleSystem (tier-capped, single draw call)
 
-    // --- SIMPLE LOW-POLY AI HIGHWAY TRAFFIC ---
+    // --- SIMPLE LOW-POLY AI HIGHWAY TRAFFIC (with shared baked contact AO shadows!) ---
+    const trafficAOTex = window.TruckTextures.buildContactAOTexture();
+    const trafficAOMat = new THREE.MeshBasicMaterial({
+      map: trafficAOTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const carAOGeo = new THREE.PlaneGeometry(2.35, 4.4);
+    const autoAOGeo = new THREE.PlaneGeometry(1.75, 2.75);
+
     const trafficCars = [];
     const carColors = [0xffffff, 0xffca28, 0x00897b, 0x1e88e5, 0xe53935];
     for (let i = 0; i < 6; i++) {
       const isAuto = i % 3 === 1;
       const g = new THREE.Group();
+      const shadowDecal = new THREE.Mesh(isAuto ? autoAOGeo : carAOGeo, trafficAOMat);
+      shadowDecal.rotation.x = -Math.PI / 2;
+      shadowDecal.position.y = 0.032;
+      shadowDecal.userData.skipDepthPass = true;
+      g.add(shadowDecal);
       if (isAuto) {
         // Classic green/yellow Indian auto-rickshaw!
         const lower = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 2.2), new THREE.MeshLambertMaterial({ color: 0x2e7d32 }));
@@ -548,18 +640,63 @@
         roadUVs[uvIdx + 2] = 1;
         roadUVs[uvIdx + 3] = vCoord;
 
-        // Wide earthen shoulder beneath the asphalt
-        earthVerts[vIdx] = cx - nx * earthW;
-        earthVerts[vIdx + 1] = cy - 0.14;
-        earthVerts[vIdx + 2] = cz - nz * earthW;
-        earthVerts[vIdx + 3] = cx + nx * earthW;
-        earthVerts[vIdx + 4] = cy - 0.14;
-        earthVerts[vIdx + 5] = cz + nz * earthW;
+        // Displaced 7-column low-poly roadside terrain (inner columns stay flat under asphalt)
+        const baseE = i * EARTH_COLS * 3;
+        const lodRelief = terrainLodMode === 'low' ? 0.55 : (terrainLodMode === 'mid' ? 0.85 : 1.0);
+        for (let c = 0; c < EARTH_COLS; c++) {
+          const lat = EARTH_OFFSETS[c];
+          const eIdx = baseE + c * 3;
+          let yOff = -0.14;
+          let cr = 0.48, cg = 0.42, cb = 0.27; // earthen shoulder dirt
+          if (c === 1 || c === 5) {
+            // Mid berm / grassy embankment
+            const berm = (Math.sin(s * 0.021 + c * 1.9) * 1.85 + Math.cos(s * 0.009 - c * 0.7) * 1.65) * lodRelief;
+            yOff = -0.22 + Math.max(-0.85, berm);
+            cr = 0.36; cg = 0.41; cb = 0.22;
+          } else if (c === 0 || c === 6) {
+            // Outer rolling terrain ridge
+            const ridge = (3.4 + Math.sin(s * 0.014 + c * 2.4) * 5.2 + Math.cos(s * 0.029 + c) * 2.8) * lodRelief;
+            yOff = Math.max(0.2, ridge);
+            const gTint = Math.min(1, yOff / 10.5);
+            cr = 0.33 + gTint * 0.08;
+            cg = 0.39 - gTint * 0.04;
+            cb = 0.24 + gTint * 0.06;
+          }
+          earthVerts[eIdx] = cx + nx * lat;
+          earthVerts[eIdx + 1] = cy + yOff;
+          earthVerts[eIdx + 2] = cz + nz * lat;
+          earthColors[eIdx] = cr;
+          earthColors[eIdx + 1] = cg;
+          earthColors[eIdx + 2] = cb;
+        }
       }
       roadGeo.attributes.position.needsUpdate = true;
       roadGeo.attributes.uv.needsUpdate = true;
       roadGeo.computeVertexNormals();
       earthGeo.attributes.position.needsUpdate = true;
+      earthGeo.attributes.color.needsUpdate = true;
+      earthGeo.computeVertexNormals();
+
+      // Recycle 4 flat worn tyre-track decals along upcoming highway lanes
+      if (tyreTrackDecals.length > 0) {
+        const decalSpacing = 62.0;
+        const baseDecal = Math.floor(playerS / decalSpacing);
+        for (let d = 0; d < tyreTrackDecals.length; d++) {
+          const slot = baseDecal + d;
+          const ds = slot * decalSpacing + 24.0;
+          const dcx = roadX(ds);
+          const dcy = roadY(ds) + 0.022;
+          const dhdg = roadHeading(ds);
+          const dslp = roadSlope(ds);
+          const dnx = Math.cos(dhdg);
+          const dnz = -Math.sin(dhdg);
+          const lane = (Math.abs(slot) % 2 === 0) ? -2.95 : 2.95;
+          const dm = tyreTrackDecals[d];
+          dm.position.set(dcx + dnx * lane, dcy, -ds + dnz * lane);
+          dm.rotation.y = dhdg;
+          dm.rotation.x = -Math.PI * 0.5 + dslp;
+        }
+      }
 
       // Recycle props with distance-based placement & LOD visibility
       const baseSlot = Math.floor(playerS / propSpacing) - 4;
@@ -678,10 +815,21 @@
       fog.color.copy(cTmp);
       fog.density = 0.0028 + nightFactor * 0.0018 + rainAmt * 0.0042 + fogAmt * 0.0165;
 
-      // Wet road specular shine increases smoothly in rain
-      roadMat.shininess = 8 + rainAmt * 82;
-      const specVal = 0.05 + rainAmt * 0.52;
-      roadMat.specular.setRGB(specVal, specVal * 1.04, specVal * 1.12);
+      // PBR wet asphalt: less rough, darker diffuse, normal softened under puddles, stronger reflection
+      roadMat.roughness = 1.0 - rainAmt * 0.74; // dry 1.0 (0.80-0.96 map) -> wet 0.26 (0.14-0.25 slick)
+      roadMat.metalness = 0.04 + rainAmt * 0.14;
+      const wetShade = 1.0 - rainAmt * 0.44; // dry 1.0 -> wet 0.56 darker asphalt
+      roadMat.color.setRGB(wetShade, wetShade * (1.0 + rainAmt * 0.03), wetShade * (1.0 + rainAmt * 0.07));
+      roadMat.envMapIntensity = 0.45 + rainAmt * 0.95;
+      if (roadMat.normalMap) {
+        const effNorm = roadNormalStrength * (1.0 - rainAmt * 0.42);
+        roadMat.normalScale.set(effNorm, effNorm);
+      }
+
+      lastEnvState.nightFactor = nightFactor;
+      lastEnvState.sunsetFactor = sunsetFactor;
+      lastEnvState.rainIntensity = rainAmt;
+      lastEnvState.fogIntensity = fogAmt;
 
       // Update light intensities & tints
       const weatherDim = 1.0 - rainAmt * 0.36 - fogAmt * 0.25;
@@ -707,32 +855,15 @@
 
       // Streetlights glow brightly at dusk/night or poor visibility
       bulbMat.color.setHex(nightFactor > 0.2 || fogAmt > 0.35 || rainAmt > 0.45 ? 0xffe082 : 0x777777);
-      groundMat.color.setHex(0x7b6b45).lerp(new THREE.Color(0x282a20), nightFactor * 0.75);
+      groundMat.color.setHex(0xffffff).lerp(new THREE.Color(0x404438), nightFactor * 0.72);
       hillMat.color.setHex(0x5c6e58).lerp(new THREE.Color(0x161b29), nightFactor * 0.8);
+      farHillMat.color.setHex(0x697c6d).lerp(new THREE.Color(0x1a2133), nightFactor * 0.82);
 
       return nightFactor;
     }
 
-    function updateRainParticles(dt, centerPos, rainIntensity) {
-      if (!rainIntensity || rainIntensity <= 0.04) {
-        rainPoints.visible = false;
-        return;
-      }
-      rainPoints.visible = true;
-      rainMat.opacity = Math.min(0.72, rainIntensity * 0.78);
-      rainPoints.position.set(centerPos.x, centerPos.y, centerPos.z);
-
-      const posAttr = rainGeo.attributes.position;
-      const arr = posAttr.array;
-      const fallSpeed = 24 + rainIntensity * 14;
-      for (let i = 0; i < RAIN_COUNT; i++) {
-        const idx = i * 3 + 1;
-        arr[idx] -= fallSpeed * dt;
-        if (arr[idx] < -2) {
-          arr[idx] = 22 + Math.random() * 4;
-        }
-      }
-      posAttr.needsUpdate = true;
+    function updateRainParticles() {
+      // No-op: rain is updated inside ParticleSystem with tier caps and wind slant
     }
 
     function updateRoadFacilities(playerS, playerLane, targetS, paidTollS, timeSec, dt) {
@@ -872,7 +1003,37 @@
       updateRoadFacilities,
       updateMissionMarkers,
       getDestinationBearingDeg,
-      getMiniMapSamples
+      getMiniMapSamples,
+      getEnvState: function () { return lastEnvState; },
+      getRoadMaterial: function () { return roadMat; },
+      getReflectionSkipMeshes: function () {
+        return [roadMesh, earthMesh].concat(tyreTrackDecals);
+      },
+      setTerrainLod: function (lod) {
+        const next = String(lod || 'high').toLowerCase();
+        terrainLodMode = (next === 'low' || next === 'mid') ? next : 'high';
+        farPeaks.visible = terrainLodMode !== 'low';
+        // Force ribbon refresh on next updateRoad tick
+        lastSnap = -99999;
+      },
+      setRoadNormalStrength: function (strength) {
+        roadNormalStrength = Math.max(0.1, Math.min(1.5, Number(strength) || 0.85));
+        if (roadMat.normalMap) {
+          const eff = roadNormalStrength * (1.0 - (lastEnvState.rainIntensity || 0) * 0.42);
+          roadMat.normalScale.set(eff, eff);
+        }
+      },
+      setAnisotropy: function (maxAniso) {
+        if (window.GraphicsQuality && window.GraphicsQuality.applyAnisotropyToTree) {
+          window.GraphicsQuality.applyAnisotropyToTree(scene, maxAniso);
+        }
+      },
+      dispose: function () {
+        if (window.GraphicsQuality && window.GraphicsQuality.disposeObjectTree) {
+          return window.GraphicsQuality.disposeObjectTree(scene);
+        }
+        return { geometries: 0, materials: 0, textures: 0 };
+      }
     };
   }
 

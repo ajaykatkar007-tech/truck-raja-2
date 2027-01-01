@@ -44,6 +44,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             upgrades = initialUpgrades,
             cosmetics = initialCosmetics,
             stats = initialStats,
+            graphicsTier = prefs.graphicsTier,
+            graphicsAutoMode = prefs.graphicsAutoMode,
+            dynamicResEnabled = prefs.dynamicResEnabled,
+            ssaoEnabled = prefs.ssaoEnabled,
+            motionBlurEnabled = prefs.motionBlurEnabled,
+            debugOverlayEnabled = prefs.debugOverlayEnabled,
             availableJobs = MissionCatalog.generateAvailableJobs(initialLevel, initialDailyClaimed)
         )
     )
@@ -86,9 +92,76 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             pushCosmeticsToJs(s.cosmetics.equipped)
             evalJs("window.TruckGame && window.TruckGame.setCameraMode('${s.cameraMode.jsId}');")
             evalJs("window.TruckGame && window.TruckGame.setFuelLiters($savedLiters);")
+            evalJs("window.TruckGame && window.TruckGame.setQualityTier('${s.graphicsTier.jsId}', ${s.graphicsAutoMode});")
+            evalJs("window.TruckGame && window.TruckGame.setDynamicResolution(${s.dynamicResEnabled});")
+            evalJs("window.TruckGame && window.TruckGame.setSsaoEnabled(${s.ssaoEnabled});")
+            evalJs("window.TruckGame && window.TruckGame.setMotionBlurEnabled(${s.motionBlurEnabled});")
             evalJs("window.TruckGame && window.TruckGame.setMode('${s.screenMode.jsId}');")
             pushControlsToJs()
         }
+    }
+
+    fun onGraphicsInfoJson(jsonStr: String) {
+        mainHandler.post {
+            runCatching {
+                val obj = JSONObject(jsonStr)
+                val parsed = parseGraphicsStats(obj)
+                _uiState.update {
+                    it.copy(
+                        graphicsStats = parsed,
+                        graphicsTier = if (it.graphicsAutoMode) parsed.tier else it.graphicsTier
+                    )
+                }
+            }
+        }
+    }
+
+    fun onContextStatus(lost: Boolean, message: String) {
+        mainHandler.post {
+            _uiState.update {
+                it.copy(
+                    webglContextLostMessage = if (lost) message.ifBlank { "WebGL context lost — waiting to restore…" } else null,
+                    graphicsStats = it.graphicsStats.copy(contextLost = lost)
+                )
+            }
+            if (!lost && message.isNotBlank()) {
+                showBanner(message)
+            }
+        }
+    }
+
+    private fun parseGraphicsStats(obj: JSONObject): GraphicsStats {
+        return GraphicsStats(
+            fps = obj.optInt("fps", 0),
+            frameMs = obj.optDouble("frameMs", 0.0).toFloat(),
+            tier = GraphicsTier.fromJsId(obj.optString("tier", "ultra")),
+            recommendedTier = GraphicsTier.fromJsId(obj.optString("recommendedTier", "ultra")),
+            autoMode = obj.optBoolean("autoMode", true),
+            renderScale = obj.optDouble("renderScale", 1.0).toFloat(),
+            effectiveDpr = obj.optDouble("effectiveDpr", 1.0).toFloat(),
+            drawCalls = obj.optInt("drawCalls", 0),
+            triangles = obj.optInt("triangles", 0),
+            textures = obj.optInt("textures", 0),
+            geometries = obj.optInt("geometries", 0),
+            contextLost = obj.optBoolean("contextLost", false),
+            dynamicResEnabled = obj.optBoolean("dynamicResEnabled", true),
+            gpuSummary = obj.optString("gpuSummary", "Unknown GPU"),
+            webgl2 = obj.optBoolean("webgl2", false),
+            maxTextureSize = obj.optInt("maxTextureSize", 0),
+            maxAnisotropy = obj.optInt("maxAnisotropy", 1),
+            envLabel = obj.optString("envLabel", "DAY"),
+            gradingMode = obj.optString("gradingMode", "ACES"),
+            clearcoat = obj.optDouble("clearcoat", 0.0).toFloat(),
+            exposure = obj.optDouble("exposure", 1.0).toFloat(),
+            ssaoEnabled = obj.optBoolean("ssaoEnabled", false),
+            ssaoStatus = obj.optString("ssaoStatus", "ULTRA ONLY"),
+            particles = obj.optInt("particles", 0),
+            fogLabel = obj.optString("fogLabel", "MIST"),
+            motionBlurEnabled = obj.optBoolean("motionBlurEnabled", false),
+            motionBlurPct = obj.optInt("motionBlurPct", 0),
+            planarStatus = obj.optString("planarStatus", "ULTRA"),
+            terrainLod = obj.optString("terrainLod", "LOW")
+        )
     }
 
     fun onWebError(message: String) {
@@ -167,6 +240,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     destBearingDeg = obj.optDouble("destBearingDeg", 0.0).toFloat(),
                     miniMapPoints = points
                 )
+                val gfxObj = obj.optJSONObject("gfx")
+                val parsedGfx = if (gfxObj != null) parseGraphicsStats(gfxObj) else null
 
                 val currentState = _uiState.value
                 var nextMission = currentState.activeMission
@@ -254,6 +329,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         bestDistanceKm = best,
                         stats = updatedStats,
                         activeMission = nextMission,
+                        graphicsStats = parsedGfx ?: it.graphicsStats,
+                        graphicsTier = if (parsedGfx != null && it.graphicsAutoMode) parsedGfx.tier else it.graphicsTier,
                         refuelModalOpen = it.refuelModalOpen || shouldOpenRefuelModal
                     )
                 }
@@ -774,6 +851,53 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cycleWeather() {
         evalJs("window.TruckGame && window.TruckGame.cycleWeather();")
+    }
+
+    fun openGraphicsSettings() {
+        _uiState.update { it.copy(graphicsSettingsOpen = true) }
+    }
+
+    fun closeGraphicsSettings() {
+        _uiState.update { it.copy(graphicsSettingsOpen = false) }
+    }
+
+    fun setGraphicsAutoMode(auto: Boolean) {
+        prefs.graphicsAutoMode = auto
+        val tier = if (auto) _uiState.value.graphicsStats.recommendedTier else _uiState.value.graphicsTier
+        prefs.graphicsTier = tier
+        _uiState.update { it.copy(graphicsAutoMode = auto, graphicsTier = tier) }
+        evalJs("window.TruckGame && window.TruckGame.setQualityTier('${tier.jsId}', $auto);")
+    }
+
+    fun selectGraphicsTier(tier: GraphicsTier) {
+        // Selecting a tier explicitly applies a manual override (disables Auto mode)
+        prefs.graphicsAutoMode = false
+        prefs.graphicsTier = tier
+        _uiState.update { it.copy(graphicsAutoMode = false, graphicsTier = tier) }
+        evalJs("window.TruckGame && window.TruckGame.setQualityTier('${tier.jsId}', false);")
+    }
+
+    fun setDynamicResEnabled(enabled: Boolean) {
+        prefs.dynamicResEnabled = enabled
+        _uiState.update { it.copy(dynamicResEnabled = enabled) }
+        evalJs("window.TruckGame && window.TruckGame.setDynamicResolution($enabled);")
+    }
+
+    fun setSsaoEnabled(enabled: Boolean) {
+        prefs.ssaoEnabled = enabled
+        _uiState.update { it.copy(ssaoEnabled = enabled) }
+        evalJs("window.TruckGame && window.TruckGame.setSsaoEnabled($enabled);")
+    }
+
+    fun setMotionBlurEnabled(enabled: Boolean) {
+        prefs.motionBlurEnabled = enabled
+        _uiState.update { it.copy(motionBlurEnabled = enabled) }
+        evalJs("window.TruckGame && window.TruckGame.setMotionBlurEnabled($enabled);")
+    }
+
+    fun setDebugOverlayEnabled(enabled: Boolean) {
+        prefs.debugOverlayEnabled = enabled
+        _uiState.update { it.copy(debugOverlayEnabled = enabled) }
     }
 
     fun toggleCameraMode() {

@@ -26,8 +26,20 @@
   let FUEL_TANK_LITERS = BASE_FUEL_TANK_LITERS;
 
   let scene, camera, renderer, world, truck;
-  let exhaustPool = [];
-  let exhaustTimer = 0;
+  let envLighting = null;
+  let colorGrading = null;
+  let heightFog = null;
+  let particleSystem = null;
+  let ssaoPass = null;
+  let planarReflection = null;
+  let reflSkipMeshes = [];
+  let rafId = null;
+  let isDisposed = false;
+  let isContextLost = false;
+  let lastRawNow = 0;
+  let resizeHandler = null;
+  let onContextLostHandler = null;
+  let onContextRestoredHandler = null;
 
   // Game & Control State
   const state = {
@@ -251,59 +263,7 @@
     } catch (e) {}
   }
 
-  // --- EXHAUST SMOKE PARTICLES (Pooled low-poly puffs) ---
-  function initExhaustPool() {
-    const geo = new THREE.DodecahedronGeometry(0.18, 0);
-    for (let i = 0; i < 16; i++) {
-      const mat = new THREE.MeshBasicMaterial({ color: 0x333333, transparent: true, opacity: 0 });
-      const m = new THREE.Mesh(geo, mat);
-      m.visible = false;
-      scene.add(m);
-      exhaustPool.push({ mesh: m, mat: mat, age: 99, maxAge: 1.1, vx: 0, vy: 0, vz: 0 });
-    }
-  }
-
-  function spawnExhaustPuff(intensity) {
-    for (let i = 0; i < exhaustPool.length; i++) {
-      const p = exhaustPool[i];
-      if (p.age >= p.maxAge) {
-        const tipLocal = new THREE.Vector3(-1.22, 3.9, -1.68);
-        tipLocal.applyMatrix4(truck.chassis.matrixWorld);
-        p.mesh.position.copy(tipLocal);
-        p.mesh.scale.setScalar(0.6 + intensity * 0.6);
-        p.mesh.visible = true;
-        p.age = 0;
-        p.maxAge = 0.8 + Math.random() * 0.5;
-        p.vx = (Math.random() - 0.5) * 0.5;
-        p.vy = 2.0 + Math.random() * 1.4;
-        p.vz = (Math.random() - 0.5) * 0.5;
-        p.mat.opacity = 0.38 * Math.min(1, intensity + 0.35);
-        return;
-      }
-    }
-  }
-
-  function updateExhaust(dt) {
-    exhaustTimer += dt;
-    const rate = state.mode === 'driving' ? (state.throttle > 0.25 ? 0.09 : 0.35) : 0.5;
-    if (!state.outOfFuel && exhaustTimer >= rate) {
-      exhaustTimer = 0;
-      spawnExhaustPuff(state.throttle);
-    }
-    for (let i = 0; i < exhaustPool.length; i++) {
-      const p = exhaustPool[i];
-      if (p.age < p.maxAge) {
-        p.age += dt;
-        const t = p.age / p.maxAge;
-        p.mesh.position.x += p.vx * dt;
-        p.mesh.position.y += p.vy * dt;
-        p.mesh.position.z += p.vz * dt;
-        p.mesh.scale.setScalar(0.65 + t * 2.1);
-        p.mat.opacity = (1 - t) * 0.32;
-        if (p.age >= p.maxAge) p.mesh.visible = false;
-      }
-    }
-  }
+  // Exhaust smoke, dry-road dust, wet tyre spray & rain streaks are managed by window.ParticleSystem
 
   // --- REALISTIC ENGINE TORQUE CURVE (Nm for heavy 6-cylinder diesel) ---
   function engineTorqueNm(rpm) {
@@ -562,16 +522,38 @@
       rainIntensity: Math.round(state.rainIntensity * 100) / 100,
       fogIntensity: Math.round(state.fogIntensity * 100) / 100,
       destBearingDeg: world.getDestinationBearingDeg(state.s, hdg, state.missionTargetS),
-      miniMap: world.getMiniMapSamples(state.s, hdg)
+      miniMap: world.getMiniMapSamples(state.s, hdg),
+      gfx: window.GraphicsQuality ? window.GraphicsQuality.getDebugStats(renderer) : null
     };
     window.AndroidBridge.onTelemetry(JSON.stringify(payload));
   }
 
-  // --- MAIN RENDER LOOP (Capped DPR for crisp 30+ FPS on mid-range Android) ---
+  function pushGraphicsInfo() {
+    if (!window.AndroidBridge || !window.AndroidBridge.onGraphicsInfo || !window.GraphicsQuality) return;
+    try {
+      window.AndroidBridge.onGraphicsInfo(JSON.stringify(window.GraphicsQuality.getDebugStats(renderer)));
+    } catch (e) {}
+  }
+
+  function notifyContextStatus(lost, message) {
+    if (window.AndroidBridge && window.AndroidBridge.onContextStatus) {
+      try {
+        window.AndroidBridge.onContextStatus(Boolean(lost), String(message || ''));
+      } catch (e) {}
+    }
+  }
+
+  // --- MAIN RENDER LOOP (Dynamic resolution & quality scaling via GraphicsQuality) ---
   let lastTime = 0;
   let accum = 0;
   function animate(now) {
-    requestAnimationFrame(animate);
+    if (isDisposed || isContextLost) {
+      rafId = null;
+      return;
+    }
+    rafId = requestAnimationFrame(animate);
+    const rawFrameMs = lastRawNow > 0 ? now - lastRawNow : 16.6;
+    lastRawNow = now;
     const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000 || 0.016));
     lastTime = now;
 
@@ -672,12 +654,155 @@
       rainIntensity: state.rainIntensity,
       fogIntensity: state.fogIntensity
     }, now / 1000);
-    world.updateRainParticles(dt, truck.root.position, state.rainIntensity);
-    updateExhaust(dt);
+    truck.root.updateMatrixWorld(true);
+    let activeParticles = 0;
+    if (particleSystem) {
+      const liveThr = state.outOfFuel ? 0 : Math.max(state.throttle, state.keyThrottle);
+      activeParticles = particleSystem.update(
+        dt,
+        truck,
+        state.mode,
+        liveThr,
+        state.speedMs,
+        state.rainIntensity,
+        state.outOfFuel
+      );
+    }
     updateCameras(dt);
     updateEngineAudio();
 
-    renderer.render(scene, camera);
+    const tierCfg = window.GraphicsQuality ? window.GraphicsQuality.getTierConfig() : null;
+    const envState = (world && world.getEnvState)
+      ? world.getEnvState()
+      : {
+          nightFactor: state.nightFactor,
+          sunsetFactor: 0,
+          rainIntensity: state.rainIntensity,
+          fogIntensity: state.fogIntensity
+        };
+    const fogLabel = heightFog
+      ? heightFog.update(world.roadY(state.s), envState, state.weather)
+      : state.weather;
+    const envInfo = envLighting
+      ? envLighting.update(
+          scene,
+          envState.nightFactor,
+          envState.sunsetFactor,
+          envState.rainIntensity,
+          envState.fogIntensity,
+          tierCfg
+        )
+      : { envLabel: 'OFF', envIntensity: 0.9 };
+    if (truck && truck.setEnvIntensity) {
+      truck.setEnvIntensity(envInfo.envIntensity);
+    }
+
+    // Reset renderer.info once per frame so draw calls & triangles reflect all active passes accurately
+    if (renderer.info) {
+      renderer.info.autoReset = false;
+      renderer.info.reset();
+    }
+
+    // Phase D: Ultra-only half-resolution throttled planar reflection on wet road & puddles
+    const wantPlanar = Boolean(
+      planarReflection &&
+      window.GraphicsQuality &&
+      window.GraphicsQuality.isPlanarEffectivelyActive &&
+      window.GraphicsQuality.isPlanarEffectivelyActive(envState.rainIntensity)
+    );
+    if (planarReflection) {
+      if (wantPlanar && particleSystem) particleSystem.setDepthPassVisibility(false);
+      planarReflection.updateAndRender(
+        scene,
+        camera,
+        truck.root.position.y + 0.02,
+        envState.rainIntensity,
+        wantPlanar,
+        window.GraphicsQuality && window.GraphicsQuality.getPlanarFrameInterval
+          ? window.GraphicsQuality.getPlanarFrameInterval()
+          : 2,
+        reflSkipMeshes
+      );
+      if (wantPlanar && particleSystem) particleSystem.setDepthPassVisibility(true);
+    }
+
+    let ssaoTex = null;
+    const wantSsao = Boolean(
+      ssaoPass &&
+      tierCfg &&
+      tierCfg.ssaoAllowed &&
+      tierCfg.useColorGradingPass &&
+      window.GraphicsQuality &&
+      window.GraphicsQuality.isSsaoEffectivelyActive()
+    );
+    if (wantSsao) {
+      if (particleSystem) particleSystem.setDepthPassVisibility(false);
+      ssaoTex = ssaoPass.render(scene, camera);
+      if (particleSystem) particleSystem.setDepthPassVisibility(true);
+    }
+
+    // Phase D: Subtle speed-dependent motion blur (off by default on Balanced & High; zero input lag)
+    let motionBlurAmt = 0.0;
+    if (
+      state.mode === 'driving' &&
+      window.GraphicsQuality &&
+      window.GraphicsQuality.isMotionBlurEnabled &&
+      window.GraphicsQuality.isMotionBlurEnabled()
+    ) {
+      const speedNorm = Math.min(1, Math.abs(state.speedMs) / 26.5);
+      if (speedNorm > 0.22) {
+        motionBlurAmt = Math.pow((speedNorm - 0.22) / 0.78, 1.35) * 0.0085;
+      }
+    }
+    const blurCenterY = state.cameraMode === 'cabin' ? 0.52 : 0.56;
+
+    let gradeInfo = { mode: 'DIRECT', exposure: 1.0 };
+    if (colorGrading) {
+      gradeInfo = colorGrading.render(
+        scene,
+        camera,
+        envState,
+        tierCfg,
+        ssaoTex,
+        tierCfg ? tierCfg.ssaoStrength : 0.0,
+        motionBlurAmt,
+        blurCenterY
+      );
+    } else {
+      renderer.render(scene, camera);
+    }
+
+    if (window.GraphicsQuality) {
+      if (window.GraphicsQuality.setPhaseBStatus) {
+        window.GraphicsQuality.setPhaseBStatus(envInfo.envLabel, gradeInfo.mode, gradeInfo.exposure);
+      }
+      if (window.GraphicsQuality.setPhaseCStatus) {
+        window.GraphicsQuality.setPhaseCStatus(activeParticles, fogLabel);
+      }
+      if (window.GraphicsQuality.setPhaseDStatus) {
+        window.GraphicsQuality.setPhaseDStatus(
+          window.GraphicsQuality.getPlanarStatusLabel(envState.rainIntensity),
+          Math.round((motionBlurAmt / 0.0085) * 100),
+          tierCfg ? tierCfg.terrainLod : 'LOW'
+        );
+      }
+      window.GraphicsQuality.updateFrameTiming(rawFrameMs, now, renderer, function (nextTierCfg) {
+        const maxAniso = window.GraphicsQuality.getMaxAnisotropyForActiveTier();
+        if (world && world.setAnisotropy) world.setAnisotropy(maxAniso);
+        if (world && world.setTerrainLod && nextTierCfg) world.setTerrainLod(nextTierCfg.terrainLod);
+        if (world && world.setRoadNormalStrength && nextTierCfg) world.setRoadNormalStrength(nextTierCfg.roadNormalStrength);
+        if (truck && window.GraphicsQuality.applyAnisotropyToTree) {
+          window.GraphicsQuality.applyAnisotropyToTree(truck.root, maxAniso);
+        }
+        if (envLighting && nextTierCfg) envLighting.build(nextTierCfg);
+        if (truck && truck.applyQualityTier && nextTierCfg) truck.applyQualityTier(nextTierCfg);
+        if (particleSystem && nextTierCfg) particleSystem.applyTier(nextTierCfg, renderer);
+        if (colorGrading) colorGrading.resize();
+        if (ssaoPass) ssaoPass.resize();
+        if (planarReflection) planarReflection.resize();
+        pushGraphicsInfo();
+      });
+    }
 
     state.telemetryTimer += dt;
     if (state.telemetryTimer >= 0.055) {
@@ -745,17 +870,149 @@
     }
   }
 
+  // Legacy mesh exhaust pool removed in Phase C (replaced by ParticleSystem)
+
+  function disposeAudio() {
+    clearTimeout(hornTimer);
+    hornTimer = null;
+    try {
+      if (engineOsc1) engineOsc1.stop();
+      if (engineOsc2) engineOsc2.stop();
+      if (rainSource) rainSource.stop();
+      if (audioCtx && audioCtx.state !== 'closed' && audioCtx.close) {
+        audioCtx.close().catch(function () {});
+      }
+    } catch (e) {}
+    engineOsc1 = null;
+    engineOsc2 = null;
+    engineGain = null;
+    engineFilter = null;
+    rainSource = null;
+    rainGain = null;
+    audioCtx = null;
+  }
+
+  function disposeAll() {
+    if (isDisposed) return;
+    isDisposed = true;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (resizeHandler) {
+      window.removeEventListener('resize', resizeHandler);
+      resizeHandler = null;
+    }
+    if (renderer && renderer.domElement) {
+      if (onContextLostHandler) {
+        renderer.domElement.removeEventListener('webglcontextlost', onContextLostHandler, false);
+      }
+      if (onContextRestoredHandler) {
+        renderer.domElement.removeEventListener('webglcontextrestored', onContextRestoredHandler, false);
+      }
+    }
+    disposeAudio();
+    if (particleSystem) {
+      particleSystem.dispose();
+      particleSystem = null;
+    }
+    if (planarReflection) {
+      planarReflection.dispose();
+      planarReflection = null;
+    }
+    reflSkipMeshes = [];
+    if (ssaoPass) {
+      ssaoPass.dispose();
+      ssaoPass = null;
+    }
+    if (colorGrading) {
+      colorGrading.dispose();
+      colorGrading = null;
+    }
+    if (envLighting) {
+      envLighting.dispose();
+      envLighting = null;
+    }
+    heightFog = null;
+    if (truck && typeof truck.dispose === 'function') truck.dispose();
+    if (world && typeof world.dispose === 'function') world.dispose();
+    if (scene && window.GraphicsQuality && window.GraphicsQuality.disposeObjectTree) {
+      window.GraphicsQuality.disposeObjectTree(scene);
+    }
+    if (renderer) {
+      try {
+        renderer.dispose();
+        if (renderer.domElement && renderer.domElement.parentNode) {
+          renderer.domElement.parentNode.removeChild(renderer.domElement);
+        }
+      } catch (e) {}
+      renderer = null;
+    }
+    scene = null;
+    camera = null;
+    world = null;
+    truck = null;
+  }
+
   function init() {
     try {
       const container = document.getElementById('game-root');
       if (!container || renderer) return;
+      isDisposed = false;
+      isContextLost = false;
       renderer = createRenderer();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.outputEncoding = THREE.sRGBEncoding;
-      renderer.domElement.addEventListener('webglcontextlost', function (e) {
+
+      if (window.GraphicsQuality) {
+        window.GraphicsQuality.detectCapabilities(renderer);
+        window.GraphicsQuality.applyRenderResolution(renderer, true);
+      } else {
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      onContextLostHandler = function (e) {
         e.preventDefault();
-      }, false);
+        isContextLost = true;
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (window.GraphicsQuality) window.GraphicsQuality.setContextLost(true);
+        notifyContextStatus(true, 'WebGL context lost — waiting to restore 3D view');
+      };
+      onContextRestoredHandler = function () {
+        if (isDisposed || !renderer) return;
+        isContextLost = false;
+        if (window.GraphicsQuality) {
+          window.GraphicsQuality.setContextLost(false);
+          window.GraphicsQuality.applyRenderResolution(renderer, true);
+          window.GraphicsQuality.markMaterialsDirty(scene);
+        } else {
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        const restoreTierCfg = window.GraphicsQuality ? window.GraphicsQuality.getTierConfig() : null;
+        if (envLighting) envLighting.rebuildForContextRestore(restoreTierCfg);
+        if (colorGrading) colorGrading.onContextRestored();
+        if (ssaoPass) ssaoPass.onContextRestored();
+        if (planarReflection) planarReflection.onContextRestored();
+        if (world && world.setTerrainLod && restoreTierCfg) world.setTerrainLod(restoreTierCfg.terrainLod);
+        if (world && world.setRoadNormalStrength && restoreTierCfg) world.setRoadNormalStrength(restoreTierCfg.roadNormalStrength);
+        if (particleSystem && restoreTierCfg) particleSystem.applyTier(restoreTierCfg, renderer);
+        if (truck && truck.applyQualityTier && restoreTierCfg) truck.applyQualityTier(restoreTierCfg);
+        lastTime = performance.now();
+        lastRawNow = lastTime;
+        notifyContextStatus(false, '3D graphics restored');
+        pushGraphicsInfo();
+        if (rafId === null) {
+          rafId = requestAnimationFrame(animate);
+        }
+      };
+
+      renderer.domElement.addEventListener('webglcontextlost', onContextLostHandler, false);
+      renderer.domElement.addEventListener('webglcontextrestored', onContextRestoredHandler, false);
       container.appendChild(renderer.domElement);
 
       scene = new THREE.Scene();
@@ -764,24 +1021,81 @@
       world = window.HighwayWorld.createHighwayWorld(scene);
       truck = window.IndianTruck.createIndianTruck(state.themeId);
       scene.add(truck.root);
-      initExhaustPool();
+      reflSkipMeshes = world.getReflectionSkipMeshes ? world.getReflectionSkipMeshes() : [];
+      if (window.PlanarReflection) {
+        planarReflection = window.PlanarReflection.createPlanarReflection(renderer);
+        if (world.getRoadMaterial) {
+          planarReflection.applyToRoadMaterial(world.getRoadMaterial());
+        }
+      }
+      if (window.HeightFog) {
+        heightFog = window.HeightFog.createHeightFog();
+        heightFog.applyToScene(scene);
+      }
+      if (window.ParticleSystem) {
+        particleSystem = window.ParticleSystem.createParticleSystem(scene);
+      }
+      const initTierCfg = window.GraphicsQuality ? window.GraphicsQuality.getTierConfig() : null;
+      if (initTierCfg) {
+        if (world.setTerrainLod) world.setTerrainLod(initTierCfg.terrainLod);
+        if (world.setRoadNormalStrength) world.setRoadNormalStrength(initTierCfg.roadNormalStrength);
+      }
       world.updateRoad(0);
       placeTruckOnHighway();
+
+      if (window.GraphicsQuality) {
+        const initAniso = window.GraphicsQuality.getMaxAnisotropyForActiveTier();
+        if (world.setAnisotropy) world.setAnisotropy(initAniso);
+        if (window.GraphicsQuality.applyAnisotropyToTree) {
+          window.GraphicsQuality.applyAnisotropyToTree(truck.root, initAniso);
+        }
+      }
+      if (window.EnvLighting) {
+        envLighting = window.EnvLighting.createEnvLighting(renderer, initTierCfg);
+      }
+      if (window.ColorGrading) {
+        colorGrading = window.ColorGrading.createColorGrading(renderer);
+      }
+      if (window.SsaoPass) {
+        ssaoPass = window.SsaoPass.createSsaoPass(renderer);
+      }
+      if (particleSystem && initTierCfg) {
+        particleSystem.applyTier(initTierCfg, renderer);
+      }
+      if (truck && truck.applyQualityTier && initTierCfg) {
+        truck.applyQualityTier(initTierCfg);
+      }
+
       bindGarageTouch(renderer.domElement);
       bindKeyboardFallback();
 
-      window.addEventListener('resize', function () {
-        if (!renderer || !camera) return;
+      resizeHandler = function () {
+        if (!renderer || !camera || isDisposed || isContextLost) return;
         camera.aspect = window.innerWidth / window.innerHeight;
         camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-      });
+        if (window.GraphicsQuality) {
+          window.GraphicsQuality.applyRenderResolution(renderer, true);
+        } else {
+          renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        if (colorGrading) colorGrading.resize();
+        if (ssaoPass) ssaoPass.resize();
+        if (planarReflection) planarReflection.resize();
+        if (particleSystem && window.GraphicsQuality) {
+          particleSystem.applyTier(window.GraphicsQuality.getTierConfig(), renderer);
+        }
+      };
+      window.addEventListener('resize', resizeHandler);
+      window.addEventListener('pagehide', disposeAll);
+      window.addEventListener('beforeunload', disposeAll);
 
       if (window.AndroidBridge && window.AndroidBridge.onReady) {
         window.AndroidBridge.onReady();
       }
+      pushGraphicsInfo();
       lastTime = performance.now();
-      requestAnimationFrame(animate);
+      lastRawNow = lastTime;
+      rafId = requestAnimationFrame(animate);
     } catch (err) {
       if (window.AndroidBridge && window.AndroidBridge.onError) {
         window.AndroidBridge.onError(String(err));
@@ -804,7 +1118,15 @@
     },
     setTheme: function (themeId) {
       state.themeId = themeId;
-      if (truck) truck.applyTheme(themeId);
+      if (truck) {
+        truck.applyTheme(themeId);
+        if (window.GraphicsQuality && window.GraphicsQuality.applyAnisotropyToTree) {
+          window.GraphicsQuality.applyAnisotropyToTree(
+            truck.root,
+            window.GraphicsQuality.getMaxAnisotropyForActiveTier()
+          );
+        }
+      }
     },
     setCameraMode: function (cam) {
       state.cameraMode = cam === 'cabin' ? 'cabin' : 'third';
@@ -936,7 +1258,59 @@
       if (truck && truck.applyCosmetics) {
         truck.applyCosmetics(state.cosmetics);
       }
-    }
+    },
+    setQualityTier: function (tierId, autoMode) {
+      if (!window.GraphicsQuality || !renderer) return;
+      const tierCfg = window.GraphicsQuality.setTier(String(tierId || 'ultra'), Boolean(autoMode), renderer);
+      const maxAniso = window.GraphicsQuality.getMaxAnisotropyForActiveTier();
+      if (world && world.setAnisotropy) {
+        world.setAnisotropy(maxAniso);
+      }
+      if (world && world.setTerrainLod && tierCfg) {
+        world.setTerrainLod(tierCfg.terrainLod);
+      }
+      if (world && world.setRoadNormalStrength && tierCfg) {
+        world.setRoadNormalStrength(tierCfg.roadNormalStrength);
+      }
+      if (truck && window.GraphicsQuality.applyAnisotropyToTree) {
+        window.GraphicsQuality.applyAnisotropyToTree(truck.root, maxAniso);
+      }
+      if (envLighting && tierCfg) envLighting.build(tierCfg);
+      if (truck && truck.applyQualityTier && tierCfg) truck.applyQualityTier(tierCfg);
+      if (particleSystem && tierCfg) particleSystem.applyTier(tierCfg, renderer);
+      if (colorGrading) colorGrading.resize();
+      if (ssaoPass) ssaoPass.resize();
+      if (planarReflection) planarReflection.resize();
+      pushGraphicsInfo();
+      pushTelemetry();
+    },
+    setDynamicResolution: function (enabled) {
+      if (!window.GraphicsQuality || !renderer) return;
+      window.GraphicsQuality.setDynamicResolution(Boolean(enabled), renderer);
+      if (colorGrading) colorGrading.resize();
+      if (ssaoPass) ssaoPass.resize();
+      if (planarReflection) planarReflection.resize();
+      if (particleSystem) particleSystem.applyTier(window.GraphicsQuality.getTierConfig(), renderer);
+      pushGraphicsInfo();
+    },
+    setSsaoEnabled: function (enabled) {
+      if (!window.GraphicsQuality) return;
+      window.GraphicsQuality.setSsaoEnabled(Boolean(enabled));
+      if (ssaoPass) ssaoPass.resize();
+      pushGraphicsInfo();
+      pushTelemetry();
+    },
+    setMotionBlurEnabled: function (enabled) {
+      if (!window.GraphicsQuality || !window.GraphicsQuality.setMotionBlurEnabled) return;
+      window.GraphicsQuality.setMotionBlurEnabled(Boolean(enabled));
+      pushGraphicsInfo();
+      pushTelemetry();
+    },
+    getGraphicsInfo: function () {
+      if (!window.GraphicsQuality) return '{}';
+      return JSON.stringify(window.GraphicsQuality.getDebugStats(renderer));
+    },
+    dispose: disposeAll
   };
 
   if (document.readyState === 'complete') {

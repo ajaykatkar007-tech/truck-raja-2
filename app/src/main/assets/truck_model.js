@@ -10,53 +10,156 @@
     const texSet = window.TruckTextures.buildThemeSet(initialThemeId || 'vermilion');
     let currentTheme = texSet.theme;
 
-    // Shared materials updated dynamically when switching garage themes
+    // Distinct linear roughness maps (Three.js: 0 = mirror/black, 1 = matte/white)
+    const paintRoughMap = window.TruckTextures.buildPaintRoughnessMap();
+    const rubberRoughMap = window.TruckTextures.buildRubberRoughnessMap();
+    const glassRoughMap = window.TruckTextures.buildGlassRoughnessMap();
+    const metalRoughMap = window.TruckTextures.buildMetalRoughnessMap();
+
+    const makePaintMat = (opts) => new THREE.MeshPhysicalMaterial(Object.assign({
+      roughness: 1.0,
+      roughnessMap: paintRoughMap,
+      metalness: 0.08,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.22,
+      envMapIntensity: 0.9
+    }, opts));
+
+    // Shared materials updated dynamically when switching garage themes or quality tiers
+    // Paint, glass, rubber, and metal stay strictly separate materials
     const mats = {
-      cabPaint: new THREE.MeshLambertMaterial({ color: currentTheme.primary }),
-      cabAccent: new THREE.MeshLambertMaterial({ color: currentTheme.accent }),
-      cabGold: new THREE.MeshLambertMaterial({ color: currentTheme.secondary }),
-      crownFront: new THREE.MeshLambertMaterial({ map: texSet.crown }),
-      frontCab: new THREE.MeshLambertMaterial({ map: texSet.frontCab }),
-      doorSide: new THREE.MeshLambertMaterial({ map: texSet.doorSide }),
-      cargoSide: new THREE.MeshLambertMaterial({ map: texSet.cargoSide }),
-      rearPanel: new THREE.MeshLambertMaterial({ map: texSet.rearPanel }),
-      wheelHub: new THREE.MeshLambertMaterial({ map: texSet.wheelHub }),
+      cabPaint: makePaintMat({ color: currentTheme.primary }),
+      cabAccent: makePaintMat({ color: currentTheme.accent }),
+      cabGold: makePaintMat({ color: currentTheme.secondary, metalness: 0.22 }),
+      crownFront: makePaintMat({ map: texSet.crown }),
+      frontCab: makePaintMat({ map: texSet.frontCab }),
+      doorSide: makePaintMat({ map: texSet.doorSide }),
+      cargoSide: makePaintMat({ map: texSet.cargoSide }),
+      rearPanel: makePaintMat({ map: texSet.rearPanel }),
+      wheelHub: makePaintMat({ map: texSet.wheelHub, metalness: 0.16 }),
       quilt: new THREE.MeshLambertMaterial({ map: texSet.quilt }),
       deity0: new THREE.MeshBasicMaterial({ map: texSet.deity0 }),
       deity1: new THREE.MeshBasicMaterial({ map: texSet.deity1 }),
       curtain: new THREE.MeshLambertMaterial({ color: currentTheme.curtain, side: THREE.DoubleSide }),
-      chrome: new THREE.MeshPhongMaterial({ color: 0xe2e6ec, specular: 0xffffff, shininess: 90 }),
-      darkMetal: new THREE.MeshLambertMaterial({ color: 0x1e2126 }),
-      rubber: new THREE.MeshLambertMaterial({ color: 0x181a1d }),
-      tasselBlack: new THREE.MeshLambertMaterial({ color: 0x111114 }),
-      glass: new THREE.MeshLambertMaterial({ color: 0x6ea8cc, transparent: true, opacity: 0.26, side: THREE.DoubleSide }),
-      woodDeck: new THREE.MeshLambertMaterial({ color: 0x4e342e }),
-      tarp: new THREE.MeshLambertMaterial({ color: 0x2f5a78 }),
+      chrome: new THREE.MeshStandardMaterial({
+        color: 0xe6eaef,
+        metalness: 0.92,
+        roughness: 1.0,
+        roughnessMap: metalRoughMap,
+        envMapIntensity: 1.25
+      }),
+      darkMetal: new THREE.MeshStandardMaterial({
+        color: 0x262a31,
+        metalness: 0.72,
+        roughness: 0.52,
+        roughnessMap: metalRoughMap,
+        envMapIntensity: 0.8
+      }),
+      rubber: new THREE.MeshStandardMaterial({
+        color: 0x191b1f,
+        metalness: 0.0,
+        roughness: 1.0,
+        roughnessMap: rubberRoughMap,
+        envMapIntensity: 0.42
+      }),
+      tasselBlack: new THREE.MeshStandardMaterial({
+        color: 0x141418,
+        metalness: 0.0,
+        roughness: 0.94,
+        envMapIntensity: 0.35
+      }),
+      glass: new THREE.MeshPhysicalMaterial({
+        color: 0x6ea8cc,
+        transparent: true,
+        opacity: 0.28,
+        metalness: 0.05,
+        roughness: 1.0,
+        roughnessMap: glassRoughMap,
+        reflectivity: 0.9,
+        envMapIntensity: 1.35,
+        side: THREE.DoubleSide
+      }),
+      woodDeck: new THREE.MeshStandardMaterial({ color: 0x4e342e, metalness: 0.0, roughness: 0.86, envMapIntensity: 0.35 }),
+      tarp: new THREE.MeshStandardMaterial({ color: 0x2f5a78, metalness: 0.0, roughness: 0.84, envMapIntensity: 0.4 }),
       headlightLens: new THREE.MeshBasicMaterial({ color: 0xfff6c4 }),
       taillightLens: new THREE.MeshBasicMaterial({ color: 0xaa1111 }),
       brakeLightLens: new THREE.MeshBasicMaterial({ color: 0x880000 }),
-      dashBg: new THREE.MeshLambertMaterial({ color: 0x26211e })
+      dashBg: new THREE.MeshStandardMaterial({ color: 0x26211e, metalness: 0.0, roughness: 0.78, envMapIntensity: 0.4 })
     };
 
-    // Soft blob shadow under the truck (fast on all Android phones!)
-    const shadowCanvas = document.createElement('canvas');
-    shadowCanvas.width = 128;
-    shadowCanvas.height = 256;
-    const sctx = shadowCanvas.getContext('2d');
-    const sg = sctx.createRadialGradient(64, 128, 12, 64, 128, 62);
-    sg.addColorStop(0, 'rgba(0,0,0,0.58)');
-    sg.addColorStop(0.65, 'rgba(0,0,0,0.28)');
-    sg.addColorStop(1, 'rgba(0,0,0,0)');
-    sctx.fillStyle = sg;
-    sctx.fillRect(0, 0, 128, 256);
-    const shadowTex = new THREE.CanvasTexture(shadowCanvas);
-    const blobShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.4, 9.6),
-      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false })
-    );
-    blobShadow.rotation.x = -Math.PI / 2;
-    blobShadow.position.y = 0.04;
-    root.add(blobShadow);
+    const paintMaterials = [
+      mats.cabPaint,
+      mats.cabAccent,
+      mats.cabGold,
+      mats.crownFront,
+      mats.frontCab,
+      mats.doorSide,
+      mats.cargoSide,
+      mats.rearPanel,
+      mats.wheelHub
+    ];
+
+    // Phase C: Baked contact AO shadows under chassis, cabin, and tyres (all tiers, 0 extra passes!)
+    const contactAOTex = window.TruckTextures.buildContactAOTexture();
+    const tyreAOTex = window.TruckTextures.buildTyreContactTexture();
+    const chassisAOMat = new THREE.MeshBasicMaterial({
+      map: contactAOTex,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    const cabAOMat = new THREE.MeshBasicMaterial({
+      map: contactAOTex,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
+    });
+    const tyreAOMat = new THREE.MeshBasicMaterial({
+      map: tyreAOTex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3
+    });
+
+    const chassisAO = new THREE.Mesh(new THREE.PlaneGeometry(3.25, 8.9), chassisAOMat);
+    chassisAO.rotation.x = -Math.PI / 2;
+    chassisAO.position.set(0, 0.032, 0.45);
+    chassisAO.userData.skipDepthPass = true;
+    root.add(chassisAO);
+
+    const cabAO = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 3.15), cabAOMat);
+    cabAO.rotation.x = -Math.PI / 2;
+    cabAO.position.set(0, 0.036, -2.72);
+    cabAO.userData.skipDepthPass = true;
+    root.add(cabAO);
+
+    const tyreContactGeo = new THREE.PlaneGeometry(0.95, 1.85);
+    const rearDualContactGeo = new THREE.PlaneGeometry(1.45, 2.05);
+    const frontTyreAOs = [];
+    [-1.14, 1.14].forEach((tx) => {
+      const fDecal = new THREE.Mesh(tyreContactGeo, tyreAOMat);
+      fDecal.rotation.x = -Math.PI / 2;
+      fDecal.position.set(tx, 0.042, -2.65);
+      fDecal.userData.skipDepthPass = true;
+      root.add(fDecal);
+      frontTyreAOs.push(fDecal);
+    });
+    [-0.96, 0.96].forEach((tx) => {
+      const rDecal = new THREE.Mesh(rearDualContactGeo, tyreAOMat);
+      rDecal.rotation.x = -Math.PI / 2;
+      rDecal.position.set(tx, 0.042, 1.9);
+      rDecal.userData.skipDepthPass = true;
+      root.add(rDecal);
+    });
 
     // Steel ladder chassis frame (z: forward is -Z so truck drives into -Z!)
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.34, 8.2), mats.darkMetal);
@@ -542,9 +645,11 @@
 
     const beamL = new THREE.Mesh(beamGeo, beamMat);
     beamL.position.set(-0.84, 1.48, -3.95);
+    beamL.userData.skipDepthPass = true;
     chassis.add(beamL);
     const beamR = new THREE.Mesh(beamGeo, beamMat);
     beamR.position.set(0.84, 1.48, -3.95);
+    beamR.userData.skipDepthPass = true;
     chassis.add(beamR);
 
     const headLightSpot = new THREE.SpotLight(0xfff0b3, 0, 55, Math.PI / 4.2, 0.55, 1.2);
@@ -579,6 +684,7 @@
       const fBeam = new THREE.Mesh(fogBeamGeo, fogBeamMat);
       fBeam.position.set(fx, 0.92, -3.94);
       fBeam.rotation.x = -0.18;
+      fBeam.userData.skipDepthPass = true;
       chassis.add(fBeam);
     });
 
@@ -614,6 +720,9 @@
       }
       for (let i = 0; i < frontSteerPivots.length; i++) {
         frontSteerPivots[i].rotation.y = state.steerAngle * 0.58;
+        if (frontTyreAOs[i]) {
+          frontTyreAOs[i].rotation.z = state.steerAngle * 0.58;
+        }
       }
       steerPivot.rotation.z = state.steerAngle * 2.3;
 
@@ -621,6 +730,10 @@
       chassis.position.y = state.suspBounce;
       chassis.rotation.x = state.pitchRad;
       chassis.rotation.z = state.rollRad;
+      // Modulate chassis/cab contact AO subtly with suspension height & night darkness
+      const bounceDim = Math.max(0.65, Math.min(1.0, 0.92 - state.suspBounce * 2.5));
+      chassisAOMat.opacity = 0.88 * bounceDim;
+      cabAOMat.opacity = 0.78 * bounceDim;
 
       // Swing tassels, chains & cabin nimbu-mirchi toy
       const speedFactor = Math.min(1, Math.abs(state.speedMs) / 18);
@@ -711,13 +824,50 @@
       }
     }
 
+    function applyQualityTier(tierConfig) {
+      if (!tierConfig) return;
+      const cc = typeof tierConfig.clearcoat === 'number' ? tierConfig.clearcoat : 0.55;
+      const ccr = typeof tierConfig.clearcoatRoughness === 'number' ? tierConfig.clearcoatRoughness : 0.22;
+      const wantCC = cc > 0;
+      for (let i = 0; i < paintMaterials.length; i++) {
+        const pm = paintMaterials[i];
+        const hadCC = pm.clearcoat > 0;
+        pm.clearcoat = cc;
+        pm.clearcoatRoughness = ccr;
+        if (hadCC !== wantCC) pm.needsUpdate = true;
+      }
+      const glassHadCC = mats.glass.clearcoat > 0;
+      mats.glass.clearcoat = wantCC ? 0.5 : 0.0;
+      if (glassHadCC !== wantCC) mats.glass.needsUpdate = true;
+    }
+
+    function setEnvIntensity(intensity) {
+      const base = Math.max(0.25, Number(intensity) || 0.9);
+      for (let i = 0; i < paintMaterials.length; i++) {
+        paintMaterials[i].envMapIntensity = base * 0.92;
+      }
+      mats.chrome.envMapIntensity = base * 1.32;
+      mats.darkMetal.envMapIntensity = base * 0.85;
+      mats.glass.envMapIntensity = base * 1.38;
+      mats.rubber.envMapIntensity = base * 0.42;
+      mats.tasselBlack.envMapIntensity = base * 0.35;
+    }
+
     return {
       root,
       chassis,
       cabGroup,
       applyTheme,
       applyCosmetics,
+      applyQualityTier,
+      setEnvIntensity,
       updateVisuals,
+      dispose: function () {
+        if (window.GraphicsQuality && window.GraphicsQuality.disposeObjectTree) {
+          return window.GraphicsQuality.disposeObjectTree(root);
+        }
+        return { geometries: 0, materials: 0, textures: 0 };
+      },
       getCabinCameraPos: function () {
         // Right-hand drive elevated Indian driver eye position
         return new THREE.Vector3(0.54, 2.74, -2.55);

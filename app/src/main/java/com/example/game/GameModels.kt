@@ -215,6 +215,53 @@ data class GameTelemetry(
         }
 }
 
+enum class GraphicsTier(
+    val jsId: String,
+    val label: String,
+    val desc: String
+) {
+    BALANCED("balanced", "Balanced", "30 FPS target • lower DPR"),
+    HIGH("high", "High", "45 FPS target • crisp DPR"),
+    ULTRA("ultra", "Ultra", "60 FPS target • max clarity");
+
+    companion object {
+        fun fromJsId(id: String): GraphicsTier =
+            entries.firstOrNull { it.jsId.equals(id, ignoreCase = true) } ?: ULTRA
+    }
+}
+
+data class GraphicsStats(
+    val fps: Int = 0,
+    val frameMs: Float = 0f,
+    val tier: GraphicsTier = GraphicsTier.ULTRA,
+    val recommendedTier: GraphicsTier = GraphicsTier.ULTRA,
+    val autoMode: Boolean = true,
+    val renderScale: Float = 1f,
+    val effectiveDpr: Float = 1f,
+    val drawCalls: Int = 0,
+    val triangles: Int = 0,
+    val textures: Int = 0,
+    val geometries: Int = 0,
+    val contextLost: Boolean = false,
+    val dynamicResEnabled: Boolean = true,
+    val gpuSummary: String = "Detecting GPU…",
+    val webgl2: Boolean = false,
+    val maxTextureSize: Int = 0,
+    val maxAnisotropy: Int = 1,
+    val envLabel: String = "DAY",
+    val gradingMode: String = "ACES",
+    val clearcoat: Float = 0f,
+    val exposure: Float = 1f,
+    val ssaoEnabled: Boolean = false,
+    val ssaoStatus: String = "ULTRA ONLY",
+    val particles: Int = 0,
+    val fogLabel: String = "MIST",
+    val motionBlurEnabled: Boolean = false,
+    val motionBlurPct: Int = 0,
+    val planarStatus: String = "ULTRA",
+    val terrainLod: String = "LOW"
+)
+
 data class GameUiState(
     val screenMode: GameScreenMode = GameScreenMode.GARAGE,
     val selectedTheme: TruckThemeId = TruckThemeId.RAJA_VERMILION,
@@ -222,6 +269,7 @@ data class GameUiState(
     val tiltEnabled: Boolean = false,
     val isWebReady: Boolean = false,
     val webglError: String? = null,
+    val webglContextLostMessage: String? = null,
     val bestDistanceKm: Float = 0f,
     val throttle: Float = 0f,
     val brake: Float = 0f,
@@ -240,6 +288,14 @@ data class GameUiState(
     val cosmetics: TruckCosmetics = TruckCosmetics(),
     val stats: PlayerStats = PlayerStats(),
     val previewCosmetic: CosmeticType? = null,
+    val graphicsTier: GraphicsTier = GraphicsTier.ULTRA,
+    val graphicsAutoMode: Boolean = true,
+    val dynamicResEnabled: Boolean = true,
+    val ssaoEnabled: Boolean = false,
+    val motionBlurEnabled: Boolean = false,
+    val debugOverlayEnabled: Boolean = false,
+    val graphicsSettingsOpen: Boolean = false,
+    val graphicsStats: GraphicsStats = GraphicsStats(),
     val telemetry: GameTelemetry = GameTelemetry()
 ) {
     val playerLevel: Int

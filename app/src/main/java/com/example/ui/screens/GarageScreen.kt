@@ -30,9 +30,11 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +69,7 @@ fun GarageScreen(
     onOpenShop: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenJobs: () -> Unit,
+    onOpenGraphicsSettings: () -> Unit,
     onDriveClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -93,6 +96,25 @@ fun GarageScreen(
                     )
                 )
         )
+
+        // Top-right Graphics Settings icon button (48.dp touch target)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            IconButton(
+                onClick = onOpenGraphicsSettings,
+                modifier = Modifier.testTag("garage_graphics_settings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = "Graphics settings",
+                    tint = MarigoldBright
+                )
+            }
+        }
 
         // Top ornate title + wallet + XP level pills
         Column(

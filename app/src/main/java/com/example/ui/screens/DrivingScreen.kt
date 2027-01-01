@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Traffic
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbSunny
@@ -102,6 +103,7 @@ fun DrivingScreen(
     onCloseRefuelModal: () -> Unit,
     onCycleWeather: () -> Unit,
     onDismissTollPopup: () -> Unit,
+    onOpenGraphicsSettings: () -> Unit,
     onRestart: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -288,6 +290,13 @@ fun DrivingScreen(
                     active = uiState.tiltEnabled,
                     testTag = "tilt_toggle_button",
                     onClick = onToggleTilt
+                )
+                HudIconChip(
+                    icon = Icons.Rounded.Tune,
+                    label = "GFX",
+                    active = uiState.graphicsSettingsOpen || uiState.debugOverlayEnabled,
+                    testTag = "driving_graphics_settings_button",
+                    onClick = onOpenGraphicsSettings
                 )
             }
 

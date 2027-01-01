@@ -26,7 +26,9 @@ private class TruckJsBridge(
     private val onErrorCallback: (String) -> Unit,
     private val onBumpCallback: () -> Unit,
     private val onRedLightCallback: () -> Unit,
-    private val onTollViolationCallback: (Int) -> Unit
+    private val onTollViolationCallback: (Int) -> Unit,
+    private val onGraphicsInfoCallback: (String) -> Unit,
+    private val onContextStatusCallback: (Boolean, String) -> Unit
 ) {
     @JavascriptInterface
     fun onReady() = onReadyCallback()
@@ -45,6 +47,12 @@ private class TruckJsBridge(
 
     @JavascriptInterface
     fun onTollViolation(tollS: Int) = onTollViolationCallback(tollS)
+
+    @JavascriptInterface
+    fun onGraphicsInfo(json: String) = onGraphicsInfoCallback(json)
+
+    @JavascriptInterface
+    fun onContextStatus(lost: Boolean, message: String) = onContextStatusCallback(lost, message)
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -77,6 +85,12 @@ fun TruckGameWebView(
                     onBumpHaptic()
                     viewModel.onTollViolation(tollS)
                 }
+            },
+            onGraphicsInfoCallback = { json ->
+                viewModel.onGraphicsInfoJson(json)
+            },
+            onContextStatusCallback = { lost, message ->
+                viewModel.onContextStatus(lost, message)
             }
         )
     }
@@ -87,6 +101,7 @@ fun TruckGameWebView(
         onDispose {
             viewModel.detachJsExecutor()
             webViewRef[0]?.apply {
+                runCatching { evaluateJavascript("window.TruckGame && window.TruckGame.dispose();", null) }
                 removeJavascriptInterface("AndroidBridge")
                 stopLoading()
                 destroy()

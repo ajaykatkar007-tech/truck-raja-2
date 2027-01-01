@@ -885,6 +885,298 @@
     return toTexture(canvas, 2, 1);
   }
 
+  function toLinearDataTexture(canvas, repeatX, repeatY) {
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.encoding = THREE.LinearEncoding; // Roughness maps MUST be linear, never sRGB
+    tex.anisotropy = 4;
+    if (repeatX || repeatY) {
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatX || 1, repeatY || 1);
+    }
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Paint roughness: subtle hand-painted brush/varnish variation (0.24 - 0.40 -> RGB 61..102)
+  function buildPaintRoughnessMap() {
+    const { canvas, ctx } = makeCanvas(256, 256);
+    ctx.fillStyle = 'rgb(76,76,76)';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 2) {
+      const v = 64 + Math.floor(Math.random() * 28);
+      ctx.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.35)';
+      ctx.fillRect(0, y, 256, 2);
+    }
+    for (let i = 0; i < 420; i++) {
+      const v = 61 + Math.floor(Math.random() * 41);
+      ctx.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.28)';
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 10 + Math.random() * 14, 3);
+    }
+    return toLinearDataTexture(canvas, 1, 1);
+  }
+
+  // Rubber/tyre roughness: matte treads & sidewalls (0.82 - 0.96 -> RGB 209..245)
+  function buildRubberRoughnessMap() {
+    const { canvas, ctx } = makeCanvas(256, 256);
+    ctx.fillStyle = 'rgb(228,228,228)';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y += 16) {
+      ctx.fillStyle = 'rgb(245,245,245)'; // deeper tread groove = slightly more matte
+      ctx.fillRect(0, y, 256, 6);
+      ctx.fillStyle = 'rgb(212,212,212)'; // raised rubber block = slightly smoother
+      ctx.fillRect(0, y + 6, 256, 10);
+    }
+    for (let i = 0; i < 600; i++) {
+      const v = 212 + Math.floor(Math.random() * 32);
+      ctx.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 4, 4);
+    }
+    return toLinearDataTexture(canvas, 2, 1);
+  }
+
+  // Glass roughness: very smooth mirror-like pane with faint dust/wiper sweep (0.04 - 0.14 -> RGB 10..36)
+  function buildGlassRoughnessMap() {
+    const { canvas, ctx } = makeCanvas(128, 128);
+    ctx.fillStyle = 'rgb(14,14,14)';
+    ctx.fillRect(0, 0, 128, 128);
+    // Faint dusty outer edges
+    const grad = ctx.createRadialGradient(64, 68, 22, 64, 64, 72);
+    grad.addColorStop(0.0, 'rgba(10,10,10,0.0)');
+    grad.addColorStop(1.0, 'rgba(36,36,36,0.9)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    return toLinearDataTexture(canvas, 1, 1);
+  }
+
+  // Metal roughness: subtle brushed chrome/steel grain (0.14 - 0.30 -> RGB 36..77)
+  function buildMetalRoughnessMap() {
+    const { canvas, ctx } = makeCanvas(256, 256);
+    ctx.fillStyle = 'rgb(50,50,50)';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let y = 0; y < 256; y++) {
+      const v = 36 + Math.floor(Math.random() * 40);
+      ctx.fillStyle = 'rgba(' + v + ',' + v + ',' + v + ',0.6)';
+      ctx.fillRect(0, y, 256, 1);
+    }
+    return toLinearDataTexture(canvas, 1, 1);
+  }
+
+  // Road asphalt roughness: matte aggregate (0.80 - 0.96 -> 204..245), smoother tyre tracks (0.52 - 0.66), puddle streaks (0.22 - 0.38)
+  function buildRoadRoughnessMap() {
+    const { canvas, ctx } = makeCanvas(512, 1024);
+    ctx.fillStyle = 'rgb(226,226,226)';
+    ctx.fillRect(0, 0, 512, 1024);
+
+    // Coarse aggregate grain
+    for (let i = 0; i < 3600; i++) {
+      const gx = Math.random() * 512;
+      const gy = Math.random() * 1024;
+      const v = 204 + Math.floor(Math.random() * 41);
+      ctx.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+      ctx.fillRect(gx, gy, 3, 3);
+    }
+
+    // Smoother polished tyre wear tracks matching buildRoadTexture()
+    const trackXs = [88, 156, 318, 386];
+    for (let t = 0; t < trackXs.length; t++) {
+      ctx.fillStyle = 'rgba(150,150,150,0.85)';
+      ctx.fillRect(trackXs[t], 0, 38, 1024);
+    }
+
+    // Subtle shallow puddle patches (appear mirror-like when rain lowers material.roughness!)
+    const puddles = [
+      { x: 112, y: 180, rx: 28, ry: 88 },
+      { x: 356, y: 420, rx: 34, ry: 110 },
+      { x: 184, y: 740, rx: 24, ry: 76 },
+      { x: 392, y: 860, rx: 26, ry: 90 }
+    ];
+    for (let p = 0; p < puddles.length; p++) {
+      const pd = puddles[p];
+      const pg = ctx.createRadialGradient(pd.x, pd.y, 4, pd.x, pd.y, pd.ry);
+      pg.addColorStop(0.0, 'rgba(62,62,62,0.92)');
+      pg.addColorStop(0.65, 'rgba(105,105,105,0.55)');
+      pg.addColorStop(1.0, 'rgba(210,210,210,0.0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(pd.x, pd.y, pd.rx, pd.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Painted lane markings slightly smoother than raw gravel
+    ctx.fillStyle = 'rgb(176,176,176)';
+    ctx.fillRect(18, 0, 10, 1024);
+    ctx.fillRect(484, 0, 10, 1024);
+    for (let y = 0; y < 1024; y += 128) {
+      ctx.fillRect(249, y + 18, 14, 72);
+    }
+
+    return toLinearDataTexture(canvas, 1, 1);
+  }
+
+  // Phase C: Baked chassis/cabin contact AO blob (tight dark core + soft outer penumbra)
+  function buildContactAOTexture() {
+    const { canvas, ctx } = makeCanvas(128, 256);
+    ctx.clearRect(0, 0, 128, 256);
+    // Soft outer ambient occlusion penumbra
+    ctx.save();
+    ctx.scale(1, 2);
+    const outer = ctx.createRadialGradient(64, 64, 16, 64, 64, 62);
+    outer.addColorStop(0.0, 'rgba(0,0,0,0.68)');
+    outer.addColorStop(0.45, 'rgba(0,0,0,0.44)');
+    outer.addColorStop(0.76, 'rgba(0,0,0,0.16)');
+    outer.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.restore();
+    // Tighter dark core directly beneath axles & ladder frame
+    const core = ctx.createLinearGradient(0, 28, 0, 228);
+    core.addColorStop(0.0, 'rgba(0,0,0,0.0)');
+    core.addColorStop(0.18, 'rgba(0,0,0,0.32)');
+    core.addColorStop(0.82, 'rgba(0,0,0,0.32)');
+    core.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.roundRect(26, 28, 76, 200, 32);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Phase C: Tight tyre-to-asphalt contact patch shadow
+  function buildTyreContactTexture() {
+    const { canvas, ctx } = makeCanvas(64, 128);
+    ctx.clearRect(0, 0, 64, 128);
+    ctx.save();
+    ctx.scale(1, 2);
+    const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    g.addColorStop(0.0, 'rgba(0,0,0,0.88)');
+    g.addColorStop(0.42, 'rgba(0,0,0,0.58)');
+    g.addColorStop(0.75, 'rgba(0,0,0,0.18)');
+    g.addColorStop(1.0, 'rgba(0,0,0,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.restore();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Phase C: Soft radial puff sprite for pooled exhaust smoke, road dust, and wet tyre spray
+  function buildParticleSoftTexture() {
+    const { canvas, ctx } = makeCanvas(64, 64);
+    ctx.clearRect(0, 0, 64, 64);
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    g.addColorStop(0.0, 'rgba(255,255,255,0.92)');
+    g.addColorStop(0.38, 'rgba(255,255,255,0.56)');
+    g.addColorStop(0.72, 'rgba(255,255,255,0.18)');
+    g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Phase C: Soft elongated translucent rain droplet streak
+  function buildRainStreakTexture() {
+    const { canvas, ctx } = makeCanvas(16, 64);
+    ctx.clearRect(0, 0, 16, 64);
+    const g = ctx.createLinearGradient(8, 0, 8, 64);
+    g.addColorStop(0.0, 'rgba(205,232,255,0.0)');
+    g.addColorStop(0.28, 'rgba(205,232,255,0.45)');
+    g.addColorStop(0.75, 'rgba(235,248,255,0.95)');
+    g.addColorStop(1.0, 'rgba(235,248,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(8, 32, 2.2, 29, 0, 0, Math.PI * 2);
+    ctx.fill();
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Phase D: Procedural tangent-space asphalt normal map (linear encoding, matches tyre tracks & lane markings)
+  function buildRoadNormalMap() {
+    const w = 256;
+    const h = 512;
+    const { canvas, ctx } = makeCanvas(w, h);
+    const height = new Float32Array(w * h);
+
+    // Deterministic coarse + fine aggregate noise, tyre ruts, and expansion joints
+    const trackXs = [44, 78, 159, 193];
+    for (let y = 0; y < h; y++) {
+      const joint = (y % 128) < 3 ? -0.35 : 0.0;
+      const crack = ((y > 190 && y < 260) && Math.abs((y * 0.65) % 18 - 9) < 0.8) ? -0.2 : 0.0;
+      for (let x = 0; x < w; x++) {
+        // Fast deterministic hash grain
+        const n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+        const grain = (n - Math.floor(n)) * 0.42;
+        let val = grain + joint + crack;
+
+        // Slightly depressed longitudinal tyre ruts
+        for (let t = 0; t < trackXs.length; t++) {
+          const dx = Math.abs(x - (trackXs[t] + 10));
+          if (dx < 14) {
+            val -= (1.0 - dx / 14.0) * 0.48;
+          }
+        }
+        // Subtle raised bevel on edge & center lane markings
+        if (x < 14 || x > 242 || (x > 123 && x < 133 && (y % 64) > 10 && (y % 64) < 46)) {
+          val += 0.22;
+        }
+        height[y * w + x] = val;
+      }
+    }
+
+    const img = ctx.createImageData(w, h);
+    const data = img.data;
+    const strength = 2.6;
+    for (let y = 0; y < h; y++) {
+      const ym = (y - 1 + h) % h;
+      const yp = (y + 1) % h;
+      for (let x = 0; x < w; x++) {
+        const xm = (x - 1 + w) % w;
+        const xp = (x + 1) % w;
+        const dx = (height[y * w + xp] - height[y * w + xm]) * strength;
+        const dy = (height[yp * w + x] - height[ym * w + x]) * strength;
+        const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + 1.0);
+        const idx = (y * w + x) * 4;
+        data[idx] = Math.max(0, Math.min(255, Math.round((-dx * invLen * 0.5 + 0.5) * 255)));
+        data[idx + 1] = Math.max(0, Math.min(255, Math.round((-dy * invLen * 0.5 + 0.5) * 255)));
+        data[idx + 2] = Math.max(0, Math.min(255, Math.round((invLen * 0.5 + 0.5) * 255)));
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return toLinearDataTexture(canvas, 1, 1);
+  }
+
+  // Phase D: Dual worn rubber tyre-track decal texture (projected cleanly via polygonOffset, 0 extra road verts)
+  function buildTyreDecalTexture() {
+    const { canvas, ctx } = makeCanvas(128, 256);
+    ctx.clearRect(0, 0, 128, 256);
+    [26, 102].forEach((cx) => {
+      const grad = ctx.createLinearGradient(cx, 0, cx, 256);
+      grad.addColorStop(0.0, 'rgba(18,18,22,0.0)');
+      grad.addColorStop(0.18, 'rgba(18,18,22,0.42)');
+      grad.addColorStop(0.82, 'rgba(18,18,22,0.42)');
+      grad.addColorStop(1.0, 'rgba(18,18,22,0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(cx - 14, 0, 28, 256);
+      // Subtle tread ribs
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      for (let y = 12; y < 244; y += 14) {
+        ctx.fillRect(cx - 12, y, 10, 4);
+        ctx.fillRect(cx + 2, y + 6, 10, 4);
+      }
+    });
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   window.TruckTextures = {
     THEMES,
     buildThemeSet: function (themeId) {
@@ -903,6 +1195,17 @@
       };
     },
     buildRoadTexture,
-    buildSignTexture
+    buildSignTexture,
+    buildPaintRoughnessMap,
+    buildRubberRoughnessMap,
+    buildGlassRoughnessMap,
+    buildMetalRoughnessMap,
+    buildRoadRoughnessMap,
+    buildRoadNormalMap,
+    buildTyreDecalTexture,
+    buildContactAOTexture,
+    buildTyreContactTexture,
+    buildParticleSoftTexture,
+    buildRainStreakTexture
   };
 })();
