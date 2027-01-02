@@ -62,6 +62,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private var lastDistanceKm = 0f
     private var lastDamageCooldownMs = 0L
     private var missionStartFuelLiters = initialUpgrades.tankCapacityLiters
+    private var lastPersistedFuelPct = -1
     private var lastHandledTollS = -1
     private var dismissedPumpS = -1
 
@@ -188,7 +189,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val distM = obj.optDouble("distanceMeters", distKm * 1000.0).toFloat()
                 val fuelPct = obj.optInt("fuelPct", 100)
                 val fuelLiters = obj.optDouble("fuelLiters", MissionCatalog.TANK_CAPACITY_LITERS.toDouble()).toFloat()
-                prefs.savedFuelPct = fuelPct
+                if (fuelPct != lastPersistedFuelPct) {
+                    prefs.savedFuelPct = fuelPct
+                    lastPersistedFuelPct = fuelPct
+                }
 
                 var best = _uiState.value.bestDistanceKm
                 if (distKm > best) {
