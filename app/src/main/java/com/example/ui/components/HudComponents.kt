@@ -204,6 +204,19 @@ fun SpeedRpmCluster(
                         color = MutedText
                     )
                 }
+                if (telemetry.gear in 1..5 &&
+                    telemetry.throttle >= 0.45f &&
+                    telemetry.rpm >= telemetry.maxRpm * 0.94f
+                ) {
+                    Text(
+                        text = "SHIFT UP  ↑",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = MarigoldBright
+                    )
+                }
 
                 // Fuel bar
                 Row(
