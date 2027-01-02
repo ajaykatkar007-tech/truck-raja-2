@@ -600,7 +600,7 @@
       trafficCars.push({
         mesh: g,
         s: 60 + i * 72,
-        laneOffset: oncoming ? -3.15 : 3.25,
+        laneOffset: oncoming ? 3.15 : -3.25,
         speed: oncoming ? -11 - i * 1.5 : 8.5 + (i % 3) * 2.2,
         oncoming,
         nudge: 0
